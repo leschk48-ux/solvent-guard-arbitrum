@@ -31,17 +31,18 @@ const has = (name) => process.argv.includes(name);
 
 async function main() {
   const { ethers } = require('ethers');
+  const writes = !has('--verify');
+  const key = process.env.ARB_OWNER_PRIVATE_KEY;
+  if (writes && !key) throw new Error('ARB_OWNER_PRIVATE_KEY is not set');
+
   const provider = new ethers.JsonRpcProvider(process.env.ARB_RPC_URL || DEFAULT_RPC);
   const { chainId } = await provider.getNetwork();
-  const writes = !has('--verify');
   if (writes && chainId === ARBITRUM_ONE && !has('--confirm-mainnet')) {
     throw new Error('Arbitrum One: refusing to send without --confirm-mainnet');
   }
   const artifact = JSON.parse(fs.readFileSync(path.join(root, 'build', 'LedgerAnchor.json'), 'utf8'));
 
-  const key = process.env.ARB_OWNER_PRIVATE_KEY;
-  const owner = writes ? new ethers.Wallet(key || '', provider) : null;
-  if (writes && !key) throw new Error('ARB_OWNER_PRIVATE_KEY is not set');
+  const owner = writes ? new ethers.Wallet(key, provider) : null;
 
   if (has('--deploy')) {
     const c = await new ethers.ContractFactory(artifact.abi, artifact.bytecode, owner).deploy();
@@ -56,6 +57,7 @@ async function main() {
   const anchor = new ethers.Contract(address, artifact.abi, owner || provider);
   const ledger = new Ledger(path.resolve(arg('--ledger') || path.join(root, 'demo-ledger.jsonl')));
   const last = await readAnchor(anchor);
+  if (last.cidError) console.error(`cid lookup failed (the check does not need it): ${last.cidError}`);
 
   if (has('--verify')) {
     const v = ledger.verify(last.seq ? { anchor: last } : undefined);

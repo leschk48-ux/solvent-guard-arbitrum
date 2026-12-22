@@ -86,15 +86,22 @@ async function anchorCheckpoint(anchorContract, { head, seq, cid = '' }) {
 
 /**
  * Reads the last on-chain anchor. -> { head, seq, cid } with head as bare hex ('' if none).
- * head and seq come from storage; cid from the matching Anchored event.
+ * head and seq come from storage, and are all verify() needs. cid comes from the matching
+ * Anchored event: public RPCs cap eth_getLogs, so if that query fails cid is '' and
+ * cidError says why, instead of failing the whole read.
  */
 async function readAnchor(anchorContract) {
   const [head, seq] = await Promise.all([anchorContract.head(), anchorContract.seq()]);
   const seqNum = Number(seq);
   if (seqNum === 0) return { head: '', seq: 0, cid: '' };
-  const events = await anchorContract.queryFilter(anchorContract.filters.Anchored(null, seqNum));
-  const cid = events.length ? events[events.length - 1].args.cid : '';
-  return { head: String(head).slice(2).toLowerCase(), seq: seqNum, cid };
+  const last = { head: String(head).slice(2).toLowerCase(), seq: seqNum, cid: '' };
+  try {
+    const events = await anchorContract.queryFilter(anchorContract.filters.Anchored(null, seqNum));
+    if (events.length) last.cid = events[events.length - 1].args.cid;
+  } catch (err) {
+    last.cidError = err.shortMessage || err.message;
+  }
+  return last;
 }
 
 module.exports = {

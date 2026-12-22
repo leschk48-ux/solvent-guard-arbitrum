@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const ganache = require('ganache');
 const { ethers } = require('ethers');
 const { Ledger } = require('../src/ledger');
@@ -145,4 +146,28 @@ test('LedgerAnchor: only the owner can anchor, and seq must increase', async () 
 test('checkpoint: nothing new since the last anchor is an error, not an empty anchor', () => {
   const ledger = freshLedger('empty.jsonl');
   assert.throws(() => checkpointRecord(segmentSince(ledger, 3), { fromSeq: 3 }), /nothing to checkpoint/);
+});
+
+test('checkpoint: readAnchor still verifies when the RPC refuses eth_getLogs', async () => {
+  const ledger = freshLedger('no-logs.jsonl');
+  const head = [...ledger.entries()].at(-1).hash;
+  const capped = {
+    head: async () => '0x' + head,
+    seq: async () => 3n,
+    filters: { Anchored: () => ({}) },
+    queryFilter: async () => { throw new Error('query exceeds max block range'); },
+  };
+  const last = await readAnchor(capped);
+  assert.deepEqual(last, { head, seq: 3, cid: '', cidError: 'query exceeds max block range' });
+  assert.equal(ledger.verify({ anchor: last }).ok, true);
+});
+
+test('checkpoint CLI: a missing owner key gives our message, before any network call', () => {
+  const env = { ...process.env, ARB_RPC_URL: 'http://127.0.0.1:1' };
+  delete env.ARB_OWNER_PRIVATE_KEY;
+  for (const args of [[], ['--deploy']]) {
+    const r = spawnSync(process.execPath, [path.join(root, 'bin', 'checkpoint.js'), ...args], { env, encoding: 'utf8', timeout: 20000 });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ARB_OWNER_PRIVATE_KEY is not set/);
+  }
 });
