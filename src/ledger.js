@@ -15,6 +15,11 @@ const { parseDecimal, formatDecimal } = require('./amount');
 // the chain and verify() reports the first bad sequence number.
 // This is an audit trail, not a consensus mechanism — it makes edits
 // detectable, not impossible.
+//
+// A hash chain alone can be recomputed from GENESIS by whoever can write the
+// file. Pass verify({ anchor }) with the last on-chain checkpoint (see
+// src/checkpoint.js and contracts/LedgerAnchor.sol) and a rewrite of any entry up
+// to the anchored seq is caught too.
 
 const GENESIS = 'GENESIS';
 
@@ -53,8 +58,12 @@ class Ledger {
     return entry;
   }
 
-  /** Recompute the whole chain. -> { ok, checked, firstBadSeq?, problem? } */
-  verify() {
+  /**
+   * Recompute the whole chain. -> { ok, checked, firstBadSeq?, problem? }
+   * With { anchor: { seq, head } } (head = bare sha-256 hex, as read from
+   * LedgerAnchor), the entry at anchor.seq must also still have that hash.
+   */
+  verify({ anchor } = {}) {
     let prev = GENESIS;
     let checked = 0;
     for (const entry of this.entries()) {
@@ -73,6 +82,12 @@ class Ledger {
       }
       prev = hash;
       checked += 1;
+      if (anchor && entry.seq === anchor.seq && hash !== anchor.head) {
+        return { ok: false, checked, firstBadSeq: entry.seq, problem: 'head does not match the on-chain anchor (history was rewritten)' };
+      }
+    }
+    if (anchor && anchor.seq > checked) {
+      return { ok: false, checked, firstBadSeq: checked + 1, problem: `anchored entry ${anchor.seq} is missing (ledger was truncated)` };
     }
     return { ok: true, checked };
   }

@@ -80,22 +80,57 @@ src/amount.js         exact decimal <-> BigInt conversion
 src/policy.js         policy loading/normalization (JSON + comments)
 src/evaluate.js       the evaluator (never throws; bad intent = deny)
 src/ledger.js         append-only hash-chained JSONL audit ledger
+src/checkpoint.js     owner-run ledger checkpoints (optional, see below)
 src/executor.js       executor interface + mock executor
 src/executor-arb.js   Arbitrum Sepolia executor (ethers v6)
 src/guard.js          policy + ledger + executor wiring
 src/dashboard-data.js policy + ledger -> dashboard JSON (+ HTML render)
-contracts/            SolventGuardVault.sol + MockUSDC.sol
+contracts/            SolventGuardVault.sol + MockUSDC.sol + LedgerAnchor.sol
 scripts/compile.js    solc-js compilation -> build/*.json
 scripts/setup-arb.js  Sepolia provisioning: deploy + fund + agent key
 scripts/build-dashboard.js  dashboard generator: npm run dashboard
 bin/demo.js           scripted demo, offline: npm run demo
 bin/demo-arb.js       live-fire demo, Sepolia: npm run demo:arb
+bin/checkpoint.js     anchor the ledger head on chain (owner key, optional)
 dashboard-template.html  the static page template (data inlined at build)
 dashboard/            generated: index.html (self-contained) + data.json
 demo-ledger.jsonl     persistent demo audit ledger (gitignored, local)
 test/                 node:test suites (evaluator, ledger, guard, policy,
-                      executor-arb, vault on Ganache, dashboard)
+                      executor-arb, vault on Ganache, dashboard,
+                      checkpoint on Ganache)
 ```
+
+## Ledger checkpoints (optional)
+
+The ledger's hash chain shows that its lines agree with each other, not that they
+are the lines that existed yesterday: whoever can write the file can recompute it
+from GENESIS and `verify()` passes. Checkpoints close that gap. Nothing changes
+unless the vault owner runs them; the guard, the evaluator and the vault are
+untouched.
+
+```bash
+npm run compile
+node bin/checkpoint.js --deploy        # once: deploys LedgerAnchor, prints its address
+node bin/checkpoint.js                 # anchor the entries since the last checkpoint
+node bin/checkpoint.js --verify        # local ledger vs. the last on-chain anchor
+```
+
+- **The owner signs, never the guard.** `ARB_OWNER_PRIVATE_KEY` is the owner's key;
+  the anchor transaction itself is the owner's signature over the head. A
+  compromised guard can't sign a rewritten history.
+- **Separate from the vault.** `LedgerAnchor.anchor(head, seq, cid)` records the
+  hash of entry `seq` and emits it. `seq` must increase.
+- **`verify({ anchor })`** also checks that the entry at the anchored `seq` still
+  has the anchored hash. Rewrite any entry up to it and verify reports
+  `head does not match the on-chain anchor`.
+- **Optional: the entries behind each head.** With `NIRIUM_AUDIT_URL` set, the
+  entries since the last checkpoint (`deny` and `needs_human` included, which
+  never reach the chain) are pinned through Nirium Audit Trail and their CID goes
+  in the anchor event, so anyone can fetch them and check them at
+  `https://nirium.xyz/verify?cid=<cid>`. Free during beta. `--hash-only` pins just
+  their sha-256 and saves the record locally for the owner to keep. Without
+  `NIRIUM_AUDIT_URL` the head is anchored with an empty cid.
+- Refuses Arbitrum One without `--confirm-mainnet`.
 
 ## Security model & limits (read this part)
 
